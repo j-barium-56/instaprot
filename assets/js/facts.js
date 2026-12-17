@@ -120,10 +120,21 @@ function sourceOrganisms(entry) {
   return { names, real, primary: real[0] || names[0] || null };
 }
 
+// Proteins fused on as crystallisation aids. When a chain maps to several
+// UniProt entries, one of these is the tag, not the protein being studied
+// (2RH1 is the beta-2 adrenergic receptor, not the T4 lysozyme fused into it).
+const FUSION_TAG = /^(Endolysin|Lysozyme\b|Soluble cytochrome b562|Maltose|Maltodextrin|Green fluorescent protein|Thioredoxin|Glutathione S-transferase|Rubredoxin|Flavodoxin)/i;
+
+function mainUniprot(entity) {
+  const all = (entity?.uniprots || []).filter(Boolean);
+  if (all.length < 2) return all[0] || null;
+  return all.find(u => !FUSION_TAG.test(u.rcsb_uniprot_protein?.name?.value || '')) || all[0];
+}
+
 /** The name shown as the reel's headline. */
 export function headline(entry) {
   const e = firstEntity(entry);
-  const uniprot = e?.uniprots?.[0]?.rcsb_uniprot_protein?.name?.value;
+  const uniprot = mainUniprot(e)?.rcsb_uniprot_protein?.name?.value;
   const desc = e?.rcsb_polymer_entity?.pdbx_description;
   const name = uniprot || desc || entry.struct?.title || entry.rcsb_id;
   return titleCase(name.replace(/\s*\(E\.C\..*?\)/i, '').trim());
@@ -369,6 +380,7 @@ function abstractFact(entry) {
   const text = entry.pubmed?.rcsb_pubmed_abstract_text;
   if (!text || text.length < 120) return null;
   const sentences = text
+    .replace(/<[^>]+>/g, '')
     .replace(/\s+/g, ' ')
     .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
     .filter(s => s.length > 60 && s.length < 320);
@@ -394,6 +406,105 @@ function chainFact(entry) {
   return card('chains', '🧩', `${chains.length} polymer chains in the file, of ${distinct} different kind${distinct === 1 ? '' : 's'} — this is an assembly, not a single molecule.`);
 }
 
+// UniProt's curated "Function" text, tidied for a caption: evidence tags and
+// citations stripped, infection-only sentences dropped (they describe what a
+// pathogen does with the protein, not what it is for), cut to a sentence or two.
+function cleanFunctionText(raw) {
+  const text = raw
+    .replace(/\s*\{ECO:[^}]*\}/g, '')
+    .replace(/\s*\((?:PubMed|Ref\.)[^)]*\)/g, '')
+    .replace(/\s*\((?:By similarity|Probable|Potential)\)/gi, '')
+    .replace(/\s+([.,;:])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const sentences = text
+    .split(/(?<=[.!?])\s+(?=[A-Z(\[])/)
+    .map(x => x.trim())
+    .filter(x => x && !/^\(Microbial infection\)/i.test(x));
+  if (!sentences.length) return null;
+  let out = sentences[0].replace(/^\[[^\]]+\]:\s*/, '');
+  for (const next of sentences.slice(1)) {
+    if (out.length >= 140 || out.length + next.length > 320) break;
+    out += ' ' + next;
+  }
+  if (out.length > 330) out = out.slice(0, 320).replace(/\s+\S*$/, '') + '…';
+  return /[.!?…]$/.test(out) ? out : out + '.';
+}
+
+function uniprotFunctionFact(entry) {
+  const entities = entry.polymer_entities || [];
+  for (let i = 0; i < entities.length; i++) {
+    const u = mainUniprot(entities[i]);
+    const raw = u?.rcsb_uniprot_protein?.function?.details;
+    if (!raw) continue;
+    const text = cleanFunctionText(raw);
+    if (!text) continue;
+    // Only name the protein when it is not the one in the headline.
+    const name = u.rcsb_uniprot_protein?.name?.value;
+    const who = i > 0 && name ? `${titleCase(name)}: ` : '';
+    return card('function', '⚙️', `What it does — ${who}${text}`, { slot: 'function' });
+  }
+  return null;
+}
+
+function keywordFunctionFact(entry) {
+  const kw = entry.struct_keywords?.pdbx_keywords;
+  if (!kw) return null;
+  const label = kw.toLowerCase();
+  if (/unknown function/.test(label)) {
+    return card('function', '❓', 'Nobody knows yet what it does: the depositors filed it under “unknown function”.', { slot: 'function' });
+  }
+  return card('function', '🗂️', `No curated description of its job yet; the depositors filed it under “${label}”.`, { slot: 'function' });
+}
+
+// Recognisable branches only: the raw NCBI lineage has dozens of ranks and
+// several synonyms per rank, which nobody wants read aloud.
+const CLADES = new Set([
+  'Bacteria', 'Archaea', 'Eukaryota', 'Viruses',
+  'Pseudomonadota', 'Proteobacteria', 'Bacillota', 'Firmicutes', 'Actinomycetota', 'Actinobacteria',
+  'Cyanobacteriota', 'Cyanobacteria', 'Bacteroidota', 'Euryarchaeota', 'Thermoproteota', 'Crenarchaeota',
+  'Fungi', 'Viridiplantae', 'Metazoa', 'Apicomplexa',
+  'Arthropoda', 'Insecta', 'Nematoda', 'Mollusca', 'Cnidaria',
+  'Chordata', 'Vertebrata', 'Actinopterygii', 'Amphibia', 'Aves', 'Mammalia', 'Primates', 'Rodentia',
+]);
+
+function treeOfLife(entry) {
+  const primary = sourceOrganisms(entry).primary;
+  if (!primary || PLACEHOLDER_ORGANISM.test(primary)) return null;
+  const org = (entry.polymer_entities || [])
+    .flatMap(e => e.rcsb_entity_source_organism || [])
+    .find(o => o?.ncbi_scientific_name === primary && o.taxonomy_lineage?.length);
+  if (!org) return null;
+  const seen = new Set();
+  const path = [];
+  for (const { name, depth } of [...org.taxonomy_lineage].sort((a, b) => a.depth - b.depth)) {
+    if (!CLADES.has(name) || seen.has(depth)) continue;
+    seen.add(depth);
+    path.push(name);
+  }
+  return path.length ? path : null;
+}
+
+// The Pfam family is only claimed from a chain that is one protein from one
+// organism. InterPro "superfamily" entries are not used: RCSB lists them for
+// the whole UniProt entry, so for a polyprotein they name domains that are not
+// in the solved piece at all.
+function evolutionFact(entry) {
+  const { primary } = sourceOrganisms(entry);
+  const clean = (entry.polymer_entities || []).find(e => {
+    const orgs = new Set((e.rcsb_entity_source_organism || []).map(o => o?.ncbi_scientific_name).filter(Boolean));
+    return (e.uniprots || []).length <= 1 && orgs.size === 1 && orgs.has(primary);
+  });
+  const pfam = clean?.rcsb_polymer_entity_annotation?.find(a => a.type === 'Pfam' && a.name);
+  const fam = pfam?.name.replace(/\s*\([^()]*\)\s*$/, '').replace(/\s+family$/i, '').trim();
+  const tree = treeOfLife(entry);
+  const parts = [];
+  if (fam) parts.push(`It belongs to the Pfam family “${fam}”: every member traces back to a common ancestral sequence.`);
+  if (tree) parts.push(`${fam ? 'Its organism’s branch' : 'Its organism’s branch of the tree of life'}: ${tree.join(' › ')}.`);
+  if (!parts.length) return null;
+  return card('evolution', '🌳', parts.join(' '), { slot: 'evolution' });
+}
+
 function idFact(entry) {
   const [first] = entry.rcsb_id;
   const old = /[1-4]/.test(first);
@@ -403,30 +514,81 @@ function idFact(entry) {
   });
 }
 
-/** The full deck for one entry, most interesting first. */
+/**
+ * The full deck for one entry. The first cards follow the narration order —
+ * what it does, one fun fact, where it comes from, how it evolved — and the
+ * rest follow, most interesting first. Cards in those first slots carry
+ * `slot`, which is what the narrator reads.
+ */
 export function factDeck(entry) {
-  const facts = [
-    organismFact(entry),
-    abstractFact(entry),
-    methodFact(entry),
-    ligandFact(entry),
-    enzymeFact(entry),
-    symmetryFact(entry),
-    sizeFact(entry),
-    nucleicFact(entry),
-    sequenceFact(entry),
+  const enzyme = enzymeFact(entry);
+  const go = goFact(entry);
+  const fn = uniprotFunctionFact(entry)
+    || (enzyme && { ...enzyme, slot: 'function' })
+    || (go && { ...go, slot: 'function' })
+    || keywordFunctionFact(entry);
+
+  const extras = {
+    ligand: ligandFact(entry),
+    nucleic: nucleicFact(entry),
+    symmetry: symmetryFact(entry),
+    sequence: sequenceFact(entry),
+    disulfide: disulfideFact(entry),
+    method: methodFact(entry),
+    size: sizeFact(entry),
+    abstract: abstractFact(entry),
+  };
+  // A monomer is the least surprising thing a protein can be; skip it as the headline fact.
+  const funKey = ['ligand', 'nucleic', 'symmetry', 'sequence', 'disulfide', 'method', 'size', 'abstract']
+    .find(k => extras[k] && !(k === 'symmetry' && extras[k].icon === '1️⃣'));
+  const fun = funKey ? { ...extras[funKey], slot: 'fact' } : null;
+  const species = organismFact(entry);
+  const evolution = evolutionFact(entry);
+
+  const lead = [fn, fun, species && { ...species, slot: 'species' }, evolution].filter(Boolean);
+  const used = new Set(lead.map(c => c.key));
+  const rest = [
+    extras.abstract,
+    extras.method,
+    extras.ligand,
+    enzyme,
+    extras.symmetry,
+    extras.size,
+    extras.nucleic,
+    extras.sequence,
     familyFact(entry),
-    disulfideFact(entry),
+    extras.disulfide,
     ageFact(entry),
     hostFact(entry),
     crystalFact(entry),
-    goFact(entry),
+    go,
     chainFact(entry),
     authorFact(entry),
     paperFact(entry),
     idFact(entry),
-  ].filter(Boolean);
-  return facts;
+  ].filter(c => c && !used.has(c.key));
+  // The evolution card already names the Pfam family.
+  return [...lead, ...rest.filter(c => !(c.key === 'family' && evolution?.text.includes('Pfam family')))];
+}
+
+const SPOKEN = [
+  [/(\d)\s*Å/g, '$1 ångströms'],
+  [/Å/g, 'ångström'],
+  [/(\d)\s*°C/g, '$1 degrees Celsius'],
+  [/(\d)\s*kDa/g, '$1 kilodaltons'],
+  [/(\d)×/g, '$1 times'],
+  [/Fe²⁺/g, 'ferrous iron'],
+  [/\bpH\b/g, 'P H'],
+  [/\bEC ([\d.]+)/g, 'E C number $1'],
+  [/ › /g, ', '],
+  [/[“”"]/g, ''],
+  [/ — /g, ', '],
+  [/…/g, '.'],
+];
+
+/** A card's text rewritten for a speech engine. */
+export function speakable(text) {
+  return SPOKEN.reduce((t, [re, to]) => t.replace(re, to), text);
 }
 
 export { yearOf, commas };

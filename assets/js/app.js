@@ -4,14 +4,26 @@ import { STYLES, COLORS, COLOR_LABELS, RCSB_PAGE } from './config.js';
 import { poolCount } from './rcsb.js';
 import { StagePool } from './viewer.js';
 import { Feed, toast } from './feed.js';
+import { Narrator } from './narrator.js';
+import { MusicBox } from './music.js';
+import { FINISHES } from './looks.js';
 
 const $ = id => document.getElementById(id);
 
+// With random looks on (the default) every slide rolls its own look and the
+// chips step the slide on screen. With them off, every slide shares one look,
+// remembered here, and the chips change it for all of them.
 const prefs = {
-  get style() { return localStorage.getItem('instaprot:style') || STYLES[0]; },
-  set style(v) { try { localStorage.setItem('instaprot:style', v); } catch {} },
-  get color() { return localStorage.getItem('instaprot:color') || COLORS[0]; },
-  set color(v) { try { localStorage.setItem('instaprot:color', v); } catch {} },
+  get random() { return localStorage.getItem('instaprot:random') !== '0'; },
+  set random(v) { try { localStorage.setItem('instaprot:random', v ? '1' : '0'); } catch {} },
+  get fixed() {
+    const style = localStorage.getItem('instaprot:style');
+    const color = localStorage.getItem('instaprot:color');
+    return { style: STYLES.includes(style) ? style : STYLES[0], color: COLORS.includes(color) ? color : COLORS[0] };
+  },
+  set fixed({ style, color }) {
+    try { localStorage.setItem('instaprot:style', style); localStorage.setItem('instaprot:color', color); } catch {}
+  },
 };
 
 // Two separate lists, deliberately not merged. `saved` is whatever this
@@ -81,30 +93,146 @@ function renderSavedCount() {
   badge.hidden = saved.items.length === 0;
 }
 
-const pool = new StagePool({ style: prefs.style, color: prefs.color });
-const feed = new Feed({ root: $('feed'), pool, saved, onActive: () => hideHint() });
+let narrationWarned = false;
+const pool = new StagePool();
+const narrator = new Narrator();
+const music = new MusicBox();
+// The music steps back while the narrator talks.
+narrator.onSpeaking = on => music.duck(on);
+const feed = new Feed({
+  root: $('feed'), pool, saved, narrator, music,
+  random: prefs.random,
+  fixed: prefs.fixed,
+  onActive: slide => { hideHint(); showLook(slide); },
+  onLook: slide => showLook(slide),
+  onFixedLook: fixed => { prefs.fixed = fixed; },
+  onNarrationBlocked: reason => {
+    if (reason === 'not-allowed') { armUnlock(); return; }
+    // Anything else is the device, not the moment: say so once, keep the timer.
+    if (!narrationWarned) {
+      narrationWarned = true;
+      toast('this browser has no voice to read with — check the ringer and volume');
+    }
+  },
+});
 
 // Handy from the console, and the seam any future feature would hang off.
-window.instaprot = { feed, pool, prefs, saved };
+window.instaprot = { feed, pool, prefs, saved, narrator, music };
 
-function setStyle(style) {
-  prefs.style = style;
-  pool.setStyle(style);
-  $('styleLabel').textContent = style;
+function showLook(slide) {
+  if (!slide || slide !== feed.active) return;
+  if (slide.art) {
+    $('styleLabel').textContent = `molart · ${slide.art.label}`;
+    $('colorLabel').textContent = 'the artist’s';
+    return;
+  }
+  const finish = slide.look.finish !== 'classic' ? ` · ${FINISHES[slide.look.finish].label}` : '';
+  $('styleLabel').textContent = slide.look.style + finish;
+  $('colorLabel').textContent = COLOR_LABELS[slide.look.color] || slide.look.color;
 }
 
-function setColor(color) {
-  prefs.color = color;
-  pool.setColor(color);
-  $('colorLabel').textContent = COLOR_LABELS[color] || color;
+$('styleBtn').addEventListener('click', () => feed.cycleStyle());
+$('colorBtn').addEventListener('click', () => feed.cycleColor());
+
+// ----------------------------------------------------------------- narration
+
+const voicePanel = $('voicePanel');
+
+function renderVoice() {
+  const sound = narrator.enabled || music.enabled;
+  $('voiceIcon').textContent = sound ? '🔊' : '🔇';
+  $('voiceBtn').classList.toggle('on', sound);
+  $('musicToggle').checked = music.enabled;
+  $('musicVolume').value = String(Math.round(music.volume * 100));
+  $('musicVolumeValue').textContent = `${Math.round(music.volume * 100)}%`;
+  document.body.classList.toggle('music-on', music.enabled);
+  $('voiceToggle').checked = narrator.enabled;
+  $('voiceVolume').value = String(Math.round(narrator.volume * 100));
+  $('voiceVolumeValue').textContent = `${Math.round(narrator.volume * 100)}%`;
+  $('randomToggle').checked = feed.random;
+  document.body.classList.toggle('fixed-looks', !feed.random);
 }
 
-$('styleBtn').addEventListener('click', () => {
-  setStyle(STYLES[(STYLES.indexOf(prefs.style) + 1) % STYLES.length]);
+$('randomToggle').addEventListener('change', e => {
+  prefs.random = e.target.checked;
+  feed.setRandom(e.target.checked);
+  renderVoice();
+  toast(e.target.checked ? '🎲 every protein rolls its own look' : 'one look for all — set it with the chips');
 });
-$('colorBtn').addEventListener('click', () => {
-  setColor(COLORS[(COLORS.indexOf(prefs.color) + 1) % COLORS.length]);
+
+function setNarration(on) {
+  narrator.setEnabled(on);
+  if (on) {
+    // Both calls are synchronous inside the tap that got us here, which is
+    // what lets iOS Safari and Chrome start speaking.
+    narrator.unlock();
+    feed.narrate();
+  } else {
+    feed.stopNarration();
+  }
+  renderVoice();
+}
+
+function setMusic(on) {
+  if (on) music.unlock();   // synchronous, inside the tap
+  music.setEnabled(on);
+  if (on && feed.active) music.play(feed.active.song);
+  renderVoice();
+}
+
+$('musicToggle').addEventListener('change', e => setMusic(e.target.checked));
+$('musicVolume').addEventListener('input', e => {
+  music.setVolume(Number(e.target.value) / 100);
+  renderVoice();
 });
+
+if (!narrator.supported) {
+  $('voiceToggle').closest('.voice-row').hidden = true;
+  $('voiceVolume').closest('.voice-row').hidden = true;
+  $('voiceNote').hidden = true;
+}
+if (!music.supported) $('musicRow').hidden = true;
+
+function openVoicePanel(open) {
+  voicePanel.hidden = !open;
+  $('voiceBtn').setAttribute('aria-expanded', String(open));
+}
+
+$('voiceBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  openVoicePanel(voicePanel.hidden);
+});
+$('voiceToggle').addEventListener('change', e => setNarration(e.target.checked));
+$('voiceVolume').addEventListener('input', e => {
+  narrator.setVolume(Number(e.target.value) / 100);
+  renderVoice();
+});
+// An utterance's volume is fixed once it starts, so on release the current
+// card is read again at the new level.
+$('voiceVolume').addEventListener('change', () => feed.replayCard());
+document.addEventListener('pointerdown', e => {
+  if (!voicePanel.hidden && !voicePanel.contains(e.target) && !$('voiceBtn').contains(e.target)) openVoicePanel(false);
+});
+
+// Narration remembered from an earlier visit cannot start by itself — the
+// browser wants a gesture — so the first tap or key anywhere starts it.
+function armUnlock() {
+  if (!narrator.enabled && !music.enabled) return;
+  const go = e => {
+    // The chip, the panel and the V / M keys switch sound on or off themselves.
+    if (e.target.closest?.('#voiceBtn, #voicePanel') || e.key === 'v' || e.key === 'm') return;
+    ['pointerup', 'keydown'].forEach(t => document.removeEventListener(t, go, true));
+    if (music.enabled) {
+      music.unlock();
+      if (feed.active) music.play(feed.active.song);
+    }
+    if (!narrator.enabled) return;
+    narrator.unlocked = false;
+    narrator.unlock();
+    feed.narrate();
+  };
+  ['pointerup', 'keydown'].forEach(t => document.addEventListener(t, go, true));
+}
 
 const sheet = $('savedSheet');
 
@@ -189,8 +317,12 @@ document.addEventListener('keydown', e => {
     case ' ': e.preventDefault(); feed.setPaused(!feed.paused); toast(feed.paused ? 'paused' : 'spinning'); break;
     case 'ArrowRight': case 'f': feed.nextFact(); break;
     case 'ArrowLeft': feed.previousFact(); break;
-    case 's': setStyle(STYLES[(STYLES.indexOf(prefs.style) + 1) % STYLES.length]); break;
-    case 'c': setColor(COLORS[(COLORS.indexOf(prefs.color) + 1) % COLORS.length]); break;
+    case 's': feed.cycleStyle(); break;
+    case 'c': feed.cycleColor(); break;
+    case 'r': feed.remix(feed.active); break;
+    case 'v': setNarration(!narrator.enabled); break;
+    case 'm': setMusic(!music.enabled); break;
+    case 'Escape': openVoicePanel(false); break;
     default: break;
   }
 });
@@ -198,6 +330,9 @@ document.addEventListener('keydown', e => {
 // Spinning a hidden tab is pure waste.
 document.addEventListener('visibilitychange', () => {
   pool.setPaused(document.hidden || feed.paused);
+  music.setPaused(document.hidden || feed.paused);
+  // Nobody wants a protein talking from a background tab.
+  if (document.hidden) feed.stopNarration();
 });
 
 async function boot() {
@@ -212,8 +347,8 @@ async function boot() {
   const imported = importFromHash();
   await loadPicks();
   if (imported) toast(`imported ${imported} saved structure${imported === 1 ? '' : 's'}`);
-  $('styleLabel').textContent = prefs.style;
-  $('colorLabel').textContent = COLOR_LABELS[prefs.color] || prefs.color;
+  renderVoice();
+  armUnlock();
 
   try {
     const total = await poolCount();

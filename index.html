@@ -19,9 +19,42 @@
   <div class="topbar-controls">
     <button class="chip" id="styleBtn" title="Drawing style (S)"><span class="chip-key">style</span><span id="styleLabel">richardson</span></button>
     <button class="chip" id="colorBtn" title="Colour scheme (C)"><span class="chip-key">colour</span><span id="colorLabel">chain</span></button>
+    <button class="chip icon-chip" id="voiceBtn" title="Sound and looks" aria-haspopup="dialog" aria-expanded="false"><span id="voiceIcon">🔇</span></button>
     <button class="chip icon-chip" id="savedBtn" title="Saved structures">🔖<span class="badge" id="savedCount" hidden>0</span></button>
   </div>
 </header>
+
+<div class="voice-panel" id="voicePanel" role="dialog" aria-label="Sound and looks" hidden>
+  <label class="voice-row">
+    <span class="voice-title">Narration</span>
+    <input type="checkbox" class="switch" id="voiceToggle">
+  </label>
+  <label class="voice-row">
+    <span class="voice-vol-icon" aria-hidden="true">🔈</span>
+    <input type="range" id="voiceVolume" min="0" max="100" step="5" aria-label="Narration volume">
+    <span class="voice-vol-value" id="voiceVolumeValue">80%</span>
+  </label>
+  <p class="voice-note" id="voiceNote">Reads what it does, a fun fact, where it comes from and how it evolved — in a different voice for every protein.</p>
+  <hr class="voice-rule">
+  <div id="musicRow" class="voice-group">
+    <label class="voice-row">
+      <span class="voice-title">Music</span>
+      <input type="checkbox" class="switch" id="musicToggle">
+    </label>
+    <label class="voice-row">
+      <span class="voice-vol-icon" aria-hidden="true">🎵</span>
+      <input type="range" id="musicVolume" min="0" max="100" step="5" aria-label="Music volume">
+      <span class="voice-vol-value" id="musicVolumeValue">55%</span>
+    </label>
+    <p class="voice-note">A different made-up track for every protein — phonk, hyperpop, 8-bit, lo-fi or trap — generated on the spot. It ducks while the narrator talks.</p>
+  </div>
+  <hr class="voice-rule">
+  <label class="voice-row">
+    <span class="voice-title">Random looks</span>
+    <input type="checkbox" class="switch" id="randomToggle">
+  </label>
+  <p class="voice-note">Every protein rolls its own style, colours and entrance — and now and then a rare molart painting. Off: one look for all, picked with the style and colour chips.</p>
+</div>
 
 <main class="feed" id="feed" tabindex="-1"></main>
 

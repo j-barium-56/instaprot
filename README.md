@@ -36,12 +36,15 @@ build and no output directory.
 | swipe / scroll, `↑` `↓` `j` `k` | previous / next structure |
 | tap the fact card, swipe it left, `→` or `f` | next fact |
 | swipe the fact card right, `←` | previous fact |
-| `space` | stop and start the spin |
-| `s` / `c` | cycle drawing style / colour scheme |
+| `space` | stop and start the spin (and the narration) |
+| `s` / `c` | cycle drawing style / colour scheme (this protein, or all of them with random looks off) |
+| 🎲, `r` | re-roll this protein's look — with a small chance of a molart painting |
+| 🔇 / 🔊 chip | narration and music on/off with their volumes, and random looks on/off |
+| `v` / `m` | narration / music on/off |
 | ♥ | keep a structure in your saved list ([see below](#saves-picks-and-sharing)) |
 | ↗ | copy a link straight to that structure |
 | ⤢ | re-centre the view after you have dragged it around |
-| ⎙ | download a transparent PNG of the structure as posed |
+| ⎙ | download a transparent PNG of the structure as posed (a molart slide saves its painting) |
 
 `https://…/#1HHO` opens on that entry and then keeps shuffling.
 
@@ -88,6 +91,40 @@ coordinates as they go. Only the slide being watched is allowed to spin. Slides
 far behind the reader are dropped, with the scroll offset corrected by exactly
 the height removed, so the feed can run indefinitely without growing.
 
+**The caption order.** Every deck opens with four cards in a fixed order:
+what the protein does (UniProt's curated function text, falling back to its
+enzyme class, its GO terms, or what the depositors filed it under), one fun
+fact, where it comes from, and how it evolved (its Pfam family and its
+organism's branch of the tree of life). Everything else follows.
+
+**Narration.** Off by default; the 🔇 chip opens a panel to turn it on and set
+the volume. It uses the browser's own speech engine (Web Speech API) — no
+server, no audio files — and reads those four cards in order, moving the
+caption with the voice; then the normal fact timer takes over. Each protein
+gets a random English voice from the device, with pitch and speed nudged a
+little (the singing and bleating macOS novelty voices are skipped). Browsers
+only let a page start speaking from a tap, so narration remembered from an
+earlier visit starts on the first tap anywhere.
+
+**Music.** Off by default. Every protein gets its own made-up loop — phonk
+(cowbell and distorted 808), hyperpop, 8-bit, lo-fi or trap — with a rolled
+tempo, key, chord progression and melody, synthesised live with the Web Audio
+API: no audio files and no existing songs. Some come "sped up" or "slowed +
+reverb", and actually are. The caption shows the track's title like a reel's
+"original audio" line, and the music ducks while the narrator speaks. On
+iPhone it asks Safari to treat it as playback, so it is heard with the ringer
+switch on silent.
+
+**Random looks.** On by default. Every protein rolls a drawing style, a colour
+scheme, a finish (flat, chunky, slim, inked, moody or classic) and an entrance
+animation. Entrances only rotate, scale and move within the screen: a mirrored
+protein would have helices of the wrong hand. About one protein in twelve
+(`MOLART_ODDS` in `config.js`) is instead painted by
+[molart](https://github.com/martin-steinegger/molart) in the style of a random
+artist and shown as a framed still. molart is loaded only when such a slide
+comes up. Turning random looks off gives every protein one look, chosen with
+the style and colour chips, and no paintings.
+
 ## Layout
 
 ```
@@ -98,9 +135,13 @@ assets/js/rcsb.js       random sampling, metadata, coordinate files
 assets/js/facts.js      metadata in, fun facts out
 assets/js/viewer.js     the py2Dmol viewer pool
 assets/js/feed.js       slides, scrolling, prefetching, the caption
-assets/js/app.js        wiring: toolbar, keys, saved list, boot
+assets/js/narrator.js   reads the lead cards aloud (Web Speech API)
+assets/js/music.js      a generated soundtrack per protein (Web Audio API)
+assets/js/looks.js      random looks, finishes, entrances, molart odds
+assets/js/painter.js    lazy loader for the molart painter
+assets/js/app.js        wiring: toolbar, keys, saved list, panel, boot
 picks.json              curated picks, shown to every visitor
-vendor/                 the py2Dmol embed bundle (see vendor/README.md)
+vendor/                 py2Dmol and the molart painter (see vendor/README.md)
 ```
 
 `window.instaprot` exposes the feed, the viewer pool and the saved list from the
@@ -109,4 +150,5 @@ console.
 ## Credits
 
 Structures and metadata from the [RCSB Protein Data Bank](https://www.rcsb.org/).
-Abstracts via RCSB from PubMed. Rendering by py2Dmol.
+Abstracts via RCSB from PubMed; protein function text from UniProt via RCSB.
+Rendering by py2Dmol; the rare paintings by molart (Martin Steinegger, MIT).

@@ -7,14 +7,22 @@
 // context, so this is much cheaper than tearing viewers down.
 
 import { POOL_SIZE } from './config.js';
+import { FINISHES } from './looks.js';
 
 const BACKGROUND_IS_TRANSPARENT = true;
 
+// py2Dmol's per-style defaults (LOOK_DEFAULTS in the vendored bundle), used only if the
+// bundle stops exposing them.
+const STYLE_DEFAULTS = {
+  richardson: { width: 3, outlineWidth: 1 },
+  ribbon: { width: 3, outlineWidth: 2 },
+  '3d': { width: 3, outlineWidth: 0 },
+  tube: { width: 3, outlineWidth: 3 },
+};
+
 export class StagePool {
-  constructor({ size = POOL_SIZE, style, color } = {}) {
+  constructor({ size = POOL_SIZE } = {}) {
     this.size = size;
-    this.style = style;
-    this.color = color;
     this.slots = [];
     this.clock = 0;
     this.activeKey = null;
@@ -44,15 +52,17 @@ export class StagePool {
   }
 
   /**
-   * Put `key`'s structure on screen inside `container`. `keep` lists the keys
-   * that must not be evicted (the reader's neighbours).
+   * Put `key`'s structure on screen inside `container`, drawn with `look`
+   * ({ style, color, finish }). `keep` lists the keys that must not be evicted
+   * (the reader's neighbours).
    */
-  async show({ key, container, text, keep = new Set() }) {
+  async show({ key, container, text, look, keep = new Set() }) {
     const slot = this._slotFor(key, new Set([...keep, key]));
     slot.used = ++this.clock;
 
     if (slot.host.parentElement !== container) container.appendChild(slot.host);
     if (slot.key === key && slot.viewer) {
+      if (look && slot.look !== look) this._setLook(slot, look);
       this._applyLook(slot.viewer);
       return slot.viewer;
     }
@@ -69,8 +79,8 @@ export class StagePool {
       if (!slot.viewer) {
         slot.viewer = py2Dmol.show(slot.host, text, {
           name: key,
-          style: this.style,
-          color: this.color,
+          style: look.style,
+          color: look.color,
           box: false,
           controls: false,
           orient: true,
@@ -79,10 +89,12 @@ export class StagePool {
       } else {
         slot.viewer.resetAll();
         slot.viewer.load(text, key);
-        slot.viewer.setStyle(this.style);
-        slot.viewer.setColor(this.color);
+        slot.viewer.setStyle(look.style);
+        try { slot.viewer.setColor(look.color); } catch { /* mode unsupported for this data */ }
         slot.viewer.orient({ animate: false });
       }
+      slot.look = look;
+      this._applyFinish(slot.viewer, look.finish);
       this._applyLook(slot.viewer);
       slot.viewer.autoRotate = key === this.activeKey;
       slot.viewer.render('instaprot:show');
@@ -115,23 +127,45 @@ export class StagePool {
     this.setActive(this.activeKey);
   }
 
-  setStyle(style) {
-    this.style = style;
-    for (const slot of this.slots) {
-      if (!slot.viewer) continue;
-      slot.viewer.setStyle(style);
-      this._applyLook(slot.viewer);
-      slot.viewer.render('instaprot:style');
-    }
+  /** Redraw `key` with a new look, if it is on a canvas right now. */
+  setLook(key, look) {
+    const slot = this.slots.find(s => s.key === key && s.viewer);
+    if (slot) this._setLook(slot, look);
   }
 
-  setColor(color) {
-    this.color = color;
-    for (const slot of this.slots) {
-      if (!slot.viewer) continue;
-      try { slot.viewer.setColor(color); } catch { /* mode unsupported for this data */ }
-      slot.viewer.render('instaprot:color');
+  _setLook(slot, look) {
+    const v = slot.viewer;
+    const old = slot.look || {};
+    if (old.style !== look.style) v.setStyle(look.style);
+    if (old.color !== look.color) {
+      try { v.setColor(look.color); } catch { /* mode unsupported for this data */ }
     }
+    slot.look = look;
+    this._applyFinish(v, look.finish);
+    this._applyLook(v);
+    v.render('instaprot:look');
+  }
+
+  /**
+   * A finish adjusts a style's own defaults. Those come from py2Dmol's
+   * published LOOK_DEFAULTS, never from the viewer's current values: setStyle
+   * does not reset every field for every style (tube keeps the previous line
+   * width), so reading them back would let one slide's finish leak into the
+   * next and compound as canvases are reused.
+   */
+  _applyFinish(v, name) {
+    const f = FINISHES[name] || FINISHES.classic;
+    const key = v.style === 'tube' ? 'tube' : (v.stylePreset || 'richardson');
+    const d = window.py2dmolCartoon?.LOOK_DEFAULTS?.[key] || STYLE_DEFAULTS[key] || STYLE_DEFAULTS.richardson;
+    // Tubes are drawn round and fat already; a full chunky finish fuses them into blobs.
+    const scale = f.widthScale ? (key === 'tube' ? 1 + (f.widthScale - 1) * 0.4 : f.widthScale) : 1;
+    v.lineWidth = d.width * scale;
+    v.relativeOutlineWidth = f.outlineWidth ?? d.outlineWidth;
+    v.outlineMode = f.outlineMode ?? (d.outlineWidth > 0 ? 'full' : 'none');
+    v.shadowEnabled = f.shadow !== false;
+    v.shadowStrength = f.shadowStrength ?? 0.5;
+    v._invalidateShadowCache?.();
+    v._invalidateSegmentCache?.();
   }
 
   /** Re-frame the structure on the active slide. */

@@ -112,9 +112,10 @@ const METADATA_QUERY = `query Entries($ids: [String!]!) {
       rcsb_entity_source_organism {
         ncbi_scientific_name ncbi_taxonomy_id common_name
         rcsb_gene_name { value }
+        taxonomy_lineage { name depth }
       }
       rcsb_entity_host_organism { ncbi_scientific_name }
-      uniprots { rcsb_uniprot_protein { name { value } } rcsb_id }
+      uniprots { rcsb_uniprot_protein { name { value } function { details } } rcsb_id }
       rcsb_polymer_entity_annotation { type name }
       rcsb_polymer_entity_container_identifiers { auth_asym_ids }
     }

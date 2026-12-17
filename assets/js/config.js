@@ -27,3 +27,8 @@ export const COLOR_LABELS = {
   hydrophobicity: 'hydrophobicity',
   deepmind: 'deepmind',
 };
+
+// Chance that a slide is painted by molart instead of drawn by py2Dmol. Rare on
+// purpose: about one structure in twelve.
+export const MOLART_ODDS = 1 / 12;
+export const MOLART_PX = 720;      // painting size in pixels (square); sharp in the frame on a phone

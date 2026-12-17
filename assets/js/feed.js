@@ -1,16 +1,26 @@
 // The feed itself: slides, the scroll observer, prefetching, and the caption
 // that cycles through a structure's fun facts.
 
-import { PREFETCH_AHEAD, FACT_MS, RCSB_PAGE } from './config.js';
+import { PREFETCH_AHEAD, FACT_MS, RCSB_PAGE, STYLES, COLORS } from './config.js';
 
 const KEEP_BEHIND = 12;  // slides kept above the reader before trimming
 const TRIM_BATCH = 6;    // don't bother reshuffling the scroll for fewer than this
 import { randomEntryIds, fetchMetadata, fetchStructure, markServed, releasedBefore } from './rcsb.js';
-import { headline, handle, hashtags, factDeck } from './facts.js';
+import { headline, handle, hashtags, factDeck, speakable } from './facts.js';
+import { randomLook, fixedLook, rollsMolart, molartStyle } from './looks.js';
+import { paint, molartStyles } from './painter.js';
+import { makeSong } from './music.js';
 
 // Short enough to feel responsive on a phone, long enough that a tap with a
 // little drift in it still reads as a tap.
 const SWIPE_PX = 36;
+
+// How many cards at the top of the deck carry a narration slot.
+const leadCount = facts => {
+  let n = 0;
+  while (n < facts.length && facts[n].slot) n++;
+  return n;
+};
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -20,11 +30,21 @@ const el = (tag, className, text) => {
 };
 
 export class Feed {
-  constructor({ root, pool, saved, onActive }) {
+  constructor({ root, pool, saved, narrator, music, random = true, fixed, onActive, onLook, onFixedLook, onNarrationBlocked }) {
     this.root = root;
+    // Random looks on: every slide rolls its own (and, rarely, a molart
+    // painting). Off: every slide uses `fixed`, which the chips change.
+    this.random = random;
+    this.fixed = fixed;
+    this.onFixedLook = onFixedLook || (() => {});
     this.pool = pool;
     this.saved = saved;
+    this.narrator = narrator;
+    this.music = music;
+    this.narrating = null;   // the slide whose lead cards are being read aloud
     this.onActive = onActive || (() => {});
+    this.onLook = onLook || (() => {});
+    this.onNarrationBlocked = onNarrationBlocked || (() => {});
     this.slides = [];
     this.activeIndex = -1;
     this.paused = false;
@@ -110,7 +130,14 @@ export class Feed {
     const mount = el('div', 'stage-mount');
     const spinner = el('div', 'slide-status');
     spinner.innerHTML = '<span class="spinner"></span>';
-    node.append(mount, spinner);
+    // Rare molart slides show a still painting here instead of a live canvas.
+    const painting = el('figure', 'painting');
+    painting.hidden = true;
+    const paintingImg = el('img');
+    paintingImg.alt = `${id} painted by molart`;
+    paintingImg.decoding = 'async';
+    painting.append(paintingImg);
+    node.append(mount, painting, spinner);
 
     const caption = el('div', 'caption');
     const who = handle(meta);
@@ -122,6 +149,10 @@ export class Feed {
     idLink.target = '_blank';
     idLink.rel = 'noopener';
     meta1.append(idLink);
+
+    const artBadge = el('span', 'art-badge');
+    artBadge.hidden = true;
+    meta1.append(artBadge);
 
     const title = el('h2', 'cap-title', headline(meta));
     title.title = meta.struct?.title || '';
@@ -139,7 +170,13 @@ export class Feed {
     const tags = el('div', 'cap-tags');
     for (const tag of hashtags(meta)) tags.append(el('span', 'tag', tag));
 
-    caption.append(meta1, title, factBox, factLink, tags);
+    // Every protein rolls its own soundtrack; shown like a reel's audio line.
+    const song = makeSong();
+    const audio = el('div', 'cap-audio');
+    const audioText = el('span', 'cap-audio-text', `♫ ${song.title} · ${song.label} · original audio`);
+    audio.append(audioText);
+
+    caption.append(meta1, title, factBox, factLink, tags, audio);
 
     const ticks = el('div', 'ticks');
 
@@ -151,6 +188,8 @@ export class Feed {
     shareBtn.innerHTML = '<span class="rail-icon">↗</span><span class="rail-label">link</span>';
     const recenterBtn = el('button', 'rail-btn');
     recenterBtn.innerHTML = '<span class="rail-icon">⤢</span><span class="rail-label">fit</span>';
+    const remixBtn = el('button', 'rail-btn remix');
+    remixBtn.innerHTML = '<span class="rail-icon">🎲</span><span class="rail-label">remix</span>';
     const shotBtn = el('button', 'rail-btn');
     shotBtn.innerHTML = '<span class="rail-icon">⎙</span><span class="rail-label">png</span>';
     const rcsbBtn = el('a', 'rail-btn');
@@ -158,13 +197,23 @@ export class Feed {
     rcsbBtn.target = '_blank';
     rcsbBtn.rel = 'noopener';
     rcsbBtn.innerHTML = '<span class="rail-icon">↻</span><span class="rail-label">RCSB</span>';
-    rail.append(likeBtn, shareBtn, recenterBtn, shotBtn, rcsbBtn);
+    rail.append(likeBtn, remixBtn, shareBtn, recenterBtn, shotBtn, rcsbBtn);
 
     node.append(caption, ticks, rail);
 
+    const facts = factDeck(meta);
     const slide = {
       id, meta, node, mount, spinner, factIcon, factText, factLink, ticks,
-      facts: factDeck(meta), factIndex: 0, timer: null, loaded: false, failed: false,
+      painting, paintingImg, artBadge,
+      facts, factIndex: 0, timer: null, loaded: false, failed: false,
+      // The lead cards (function, fact, species, evolution) are the ones read aloud.
+      narrated: leadCount(facts),
+      song,
+      look: this.random ? randomLook() : fixedLook(this.fixed),
+      wantsArt: this.random && rollsMolart(),
+      art: null,          // { id, label } once painted
+      paintingUrl: null,
+      paintingBlob: null,
     };
 
     for (let i = 0; i < slide.facts.length; i++) ticks.append(el('i', 'tick'));
@@ -186,8 +235,7 @@ export class Feed {
       // sideways flips a fact, up or down was aiming at the feed.
       swiped = true;
       if (Math.abs(dx) <= Math.abs(dy)) return;
-      this._showFact(slide, slide.factIndex + (dx < 0 ? 1 : -1));
-      this._restartFactTimer(slide);
+      this._userFact(slide, slide.factIndex + (dx < 0 ? 1 : -1));
     });
     // Touch scrolling steals the gesture rather than ending it, so there is no
     // pointerup and no click — just reset and let the feed have it.
@@ -196,8 +244,7 @@ export class Feed {
     // advance twice and a right-swipe would land back where it started.
     factBox.addEventListener('click', () => {
       if (swiped) { swiped = false; return; }
-      this._showFact(slide, slide.factIndex + 1);
-      this._restartFactTimer(slide);
+      this._userFact(slide, slide.factIndex + 1);
     });
     likeBtn.addEventListener('click', () => {
       const on = this.saved.toggle(id, { id, name: headline(meta) });
@@ -213,9 +260,17 @@ export class Feed {
       catch { toast(url); }
     });
     recenterBtn.addEventListener('click', () => this.pool.recenter(id));
+    remixBtn.addEventListener('click', () => {
+      remixBtn.animate(
+        [{ transform: 'rotate(0)' }, { transform: 'rotate(360deg)' }],
+        { duration: 420, easing: 'ease-out' },
+      );
+      this.remix(slide);
+    });
     shotBtn.addEventListener('click', async () => {
       try {
-        const blob = await this.pool.snapshot(id);
+        const blob = slide.art ? slide.paintingBlob : await this.pool.snapshot(id);
+        if (!blob) throw new Error('nothing to save yet');
         const url = URL.createObjectURL(blob);
         const link = el('a');
         link.href = url;
@@ -254,21 +309,27 @@ export class Feed {
 
   _restartFactTimer(slide) {
     clearInterval(slide.timer);
-    if (this.paused || this.active !== slide) return;
+    if (this.paused || this.active !== slide || this.narrating === slide) return;
     slide.timer = setInterval(() => this._showFact(slide, slide.factIndex + 1), FACT_MS);
   }
 
   async _activate(index) {
     const previous = this.active;
     if (previous) clearInterval(previous.timer);
+    if (this.narrating) { this.narrator?.cancel(); this.narrating = null; }
     this.activeIndex = index;
     const slide = this.slides[index];
     if (!slide) return;
 
     this.pool.setActive(slide.id);
-    this._restartFactTimer(slide);
+    this.music?.play(slide.song);
+    // Every visit starts from the top of the deck, so narration and the eye
+    // both open on what the protein does.
+    this._showFact(slide, 0);
+    if (!this._narrate(slide, 0)) this._restartFactTimer(slide);
     history.replaceState(null, '', `#${slide.id}`);
     this.onActive(slide);
+    if (slide.art && !slide.artAnnounced) this._announceArt(slide);
 
     const neighbours = [index, index + 1, index - 1]
       .map(i => this.slides[i])
@@ -299,6 +360,7 @@ export class Feed {
 
   async _render(slide, keep) {
     if (slide.failed) return;
+    if (slide.loaded && slide.art) return;   // a painting does not need a canvas
     if (slide.loaded) {
       // The pool may have reused this slide's canvas for someone else while the
       // reader was further down the feed; if so, draw it again.
@@ -310,10 +372,12 @@ export class Feed {
     slide.rendering = (async () => {
       try {
         const text = await fetchStructure(slide.id);
-        await this.pool.show({ key: slide.id, container: slide.mount, text, keep });
+        if (slide.wantsArt && await this._paint(slide, text)) return;
+        await this.pool.show({ key: slide.id, container: slide.mount, text, keep, look: slide.look });
         slide.loaded = true;
         slide.spinner.hidden = true;
         slide.node.classList.add('ready');
+        this._enter(slide);
         if (this.active === slide) this.pool.setActive(slide.id);
       } catch (err) {
         slide.failed = true;
@@ -337,6 +401,7 @@ export class Feed {
     const drop = this.slides.splice(0, excess);
     for (const slide of drop) {
       clearInterval(slide.timer);
+      if (slide.paintingUrl) URL.revokeObjectURL(slide.paintingUrl);
       slide.node.remove();
     }
     this.activeIndex -= drop.length;
@@ -354,18 +419,230 @@ export class Feed {
   setPaused(paused) {
     this.paused = paused;
     this.pool.setPaused(paused);
+    this.music?.setPaused(paused || document.hidden);
     const slide = this.active;
-    if (slide) this._restartFactTimer(slide);
+    if (!slide) return;
+    if (paused) this.stopNarration();
+    else if (!this._narrate(slide, slide.factIndex)) this._restartFactTimer(slide);
   }
 
   nextFact() {
     const slide = this.active;
-    if (slide) { this._showFact(slide, slide.factIndex + 1); this._restartFactTimer(slide); }
+    if (slide) this._userFact(slide, slide.factIndex + 1);
   }
 
   previousFact() {
     const slide = this.active;
-    if (slide) { this._showFact(slide, slide.factIndex - 1); this._restartFactTimer(slide); }
+    if (slide) this._userFact(slide, slide.factIndex - 1);
+  }
+
+  // ------------------------------------------------------------ narration
+
+  /**
+   * Read the lead cards of `slide` aloud from `index`, moving the caption
+   * along with the voice; when they run out, the normal fact timer takes over.
+   * Returns false (and does nothing) when narration is off or not possible.
+   */
+  _narrate(slide, index) {
+    const n = this.narrator;
+    if (!n?.enabled || !n.unlocked || this.paused || this.active !== slide) return false;
+    if (index >= slide.narrated) {
+      if (this.narrating === slide) { this.narrating = null; this._restartFactTimer(slide); }
+      return false;
+    }
+    clearInterval(slide.timer);
+    this.narrating = slide;
+    this._showFact(slide, index);
+    // Each structure gets its own narrator, rolled on first listen and kept.
+    if (!slide.cast) slide.cast = n.rollVoice();
+    n.say(speakable(slide.facts[index].text), (ok, reason) => {
+      if (this.active !== slide || this.narrating !== slide) return;
+      if (ok) {
+        if (!this._narrate(slide, index + 1)) this._restartFactTimer(slide);
+        return;
+      }
+      // The browser would not speak: hand the caption back to the timer.
+      this.narrating = null;
+      this._restartFactTimer(slide);
+      this.onNarrationBlocked(reason);
+    }, slide.cast);
+    return true;
+  }
+
+  /** A fact chosen by hand. Inside the narrated cards the voice follows; past them it stops. */
+  _userFact(slide, index) {
+    const count = slide.facts.length;
+    if (!count) return;
+    const i = ((index % count) + count) % count;
+    if (this.narrating === slide && i < slide.narrated && this._narrate(slide, i)) return;
+    if (this.narrating === slide) { this.narrator.cancel(); this.narrating = null; }
+    this._showFact(slide, i);
+    this._restartFactTimer(slide);
+  }
+
+  /** Start reading the current slide from its first card (call from a tap: see Narrator.unlock). */
+  narrate() {
+    const slide = this.active;
+    if (slide) this._narrate(slide, 0);
+  }
+
+  /** Read the current card again, e.g. so a volume change can be heard. */
+  replayCard() {
+    const slide = this.active;
+    if (slide && this.narrating === slide) this._narrate(slide, slide.factIndex);
+  }
+
+  stopNarration() {
+    this.narrator?.cancel();
+    const slide = this.narrating;
+    this.narrating = null;
+    if (slide && slide === this.active) this._restartFactTimer(slide);
+  }
+
+  // ---------------------------------------------------------------- looks
+
+  /** Replay the slide's entrance animation (they are all in-plane, never mirrored). */
+  _enter(slide) {
+    const target = slide.art ? slide.painting : slide.mount;
+    for (const c of [...target.classList]) if (c.startsWith('enter-')) target.classList.remove(c);
+    if (!slide.look.entrance) return;
+    void target.offsetWidth;   // restart the animation
+    target.classList.add(`enter-${slide.look.entrance}`);
+  }
+
+  /** Try to paint `slide` with molart. Resolves false if it could not, so py2Dmol draws it instead. */
+  async _paint(slide, text, avoid = null) {
+    try {
+      const styles = await molartStyles();
+      const residues = slide.meta.rcsb_entry_info?.deposited_polymer_monomer_count;
+      const style = molartStyle(styles, residues, Math.random, avoid);
+      if (!style) throw new Error('no molart style fits');
+      slide.painting.classList.add('busy');
+      const blob = await paint(text, slide.id, style.id, Math.floor(Math.random() * 1000));
+      if (slide.paintingUrl) URL.revokeObjectURL(slide.paintingUrl);
+      slide.paintingBlob = blob;
+      slide.paintingUrl = URL.createObjectURL(blob);
+      slide.paintingImg.src = slide.paintingUrl;
+      await slide.paintingImg.decode().catch(() => {});
+      slide.art = { id: style.id, label: style.label };
+      slide.artBadge.textContent = `🎨 molart · ${style.label}`;
+      slide.artBadge.hidden = false;
+      slide.painting.hidden = false;
+      slide.painting.classList.remove('busy');
+      slide.loaded = true;
+      slide.spinner.hidden = true;
+      slide.node.classList.add('ready', 'is-art');
+      this._enter(slide);
+      if (this.active === slide) {
+        this.onLook(slide);
+        if (!slide.artAnnounced) this._announceArt(slide);
+      }
+      return true;
+    } catch (err) {
+      console.warn(`molart could not paint ${slide.id}; drawing it normally`, err);
+      slide.painting.classList.remove('busy');
+      if (!slide.art) slide.wantsArt = false;
+      return !!slide.art;   // a failed repaint keeps the previous painting
+    }
+  }
+
+  _announceArt(slide) {
+    slide.artAnnounced = true;
+    toast(`✨ rare pull — painted by molart in the style of ${slide.art.label}`);
+  }
+
+  /** Take a painted slide back to a live canvas, and draw it there if it is near the reader. */
+  _unpaint(slide) {
+    slide.wantsArt = false;
+    slide.art = null;
+    slide.painting.hidden = true;
+    slide.artBadge.hidden = true;
+    slide.node.classList.remove('is-art', 'ready');
+    slide.loaded = false;
+    slide.spinner.hidden = false;
+    const i = this.slides.indexOf(slide);
+    if (Math.abs(i - this.activeIndex) <= 1) {
+      const keep = new Set([i, i + 1, i - 1].map(j => this.slides[j]?.id).filter(Boolean));
+      this._render(slide, keep).catch(() => {});
+    }
+  }
+
+  /** Turn random looks on (every slide re-rolls) or off (every slide takes the fixed look). */
+  setRandom(on) {
+    this.random = !!on;
+    for (const slide of this.slides) {
+      if (slide.failed) continue;
+      slide.look = this.random ? randomLook() : fixedLook(this.fixed);
+      if (!this.random && (slide.art || slide.wantsArt)) {
+        if (slide.art) this._unpaint(slide);
+        else slide.wantsArt = false;
+        continue;
+      }
+      if (slide.loaded && !slide.art) {
+        this.pool.setLook(slide.id, slide.look);
+        if (slide === this.active) this._enter(slide);
+      }
+    }
+    this.onLook(this.active);
+  }
+
+  /** Re-roll a slide's look. A normal slide may roll a molart painting; a painting rolls a new artist. */
+  async remix(slide) {
+    if (!slide || slide.failed || !slide.loaded || !this.random) return;
+    if (slide.art) {
+      const text = await fetchStructure(slide.id);
+      slide.look = randomLook();
+      await this._paint(slide, text, slide.art.id);
+      return;
+    }
+    slide.look = randomLook();
+    if (rollsMolart()) {
+      slide.wantsArt = true;
+      const text = await fetchStructure(slide.id);
+      if (await this._paint(slide, text)) return;
+    }
+    this.pool.setLook(slide.id, slide.look);
+    this._enter(slide);
+    if (this.active === slide) this.onLook(slide);
+  }
+
+  /** Step the active slide's drawing style (or, on a painting, its artist). */
+  async cycleStyle() {
+    const slide = this.active;
+    if (!slide?.loaded) return;
+    if (slide.art) {
+      await this._paint(slide, await fetchStructure(slide.id), slide.art.id);
+      return;
+    }
+    const style = STYLES[(STYLES.indexOf(slide.look.style) + 1) % STYLES.length];
+    if (!this.random) return this._setFixed({ ...this.fixed, style });
+    slide.look = { ...slide.look, style };
+    this.pool.setLook(slide.id, slide.look);
+    this.onLook(slide);
+  }
+
+  /** With random looks off, the chips change the one look every slide shares. */
+  _setFixed(fixed) {
+    this.fixed = fixed;
+    this.onFixedLook(fixed);
+    for (const slide of this.slides) {
+      if (slide.failed || slide.art) continue;
+      slide.look = fixedLook(fixed);
+      if (slide.loaded) this.pool.setLook(slide.id, slide.look);
+    }
+    this.onLook(this.active);
+  }
+
+  /** Step the active slide's colour scheme. A molart painting keeps its artist's palette. */
+  cycleColor() {
+    const slide = this.active;
+    if (!slide?.loaded) return;
+    if (slide.art) { toast(`${slide.art.label} picks its own colours`); return; }
+    const color = COLORS[(COLORS.indexOf(slide.look.color) + 1) % COLORS.length];
+    if (!this.random) { this._setFixed({ ...this.fixed, color }); return; }
+    slide.look = { ...slide.look, color };
+    this.pool.setLook(slide.id, slide.look);
+    this.onLook(slide);
   }
 }
 

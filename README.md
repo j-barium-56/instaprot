@@ -107,20 +107,17 @@ organism's branch of the tree of life). Everything else follows.
 **Narration.** Off by default; the 🔇 chip opens a panel to turn it on and set
 the volume. It uses the browser's own speech engine (Web Speech API) — no
 server, no audio files — and reads those four cards in order, moving the
-caption with the voice; then the normal fact timer takes over. Each protein
-gets a random English voice from the device, with pitch and speed nudged a
-little (the singing and bleating macOS novelty voices are skipped). Browsers
+caption with the voice; then the normal fact timer takes over. It uses the
+device's own default English voice at normal speed. Browsers
 only let a page start speaking from a tap, so narration remembered from an
 earlier visit starts on the first tap anywhere.
 
-**Music.** Off by default. Every protein gets its own made-up loop — phonk
-(cowbell and distorted 808), hyperpop, 8-bit, lo-fi or trap — with a rolled
-tempo, key, chord progression and melody, synthesised live with the Web Audio
-API: no audio files and no existing songs. Some come "sped up" or "slowed +
-reverb", and actually are. The caption shows the track's title like a reel's
-"original audio" line, and the music ducks while the narrator speaks. On
-iPhone it asks Safari to treat it as playback, so it is heard with the ringer
-switch on silent.
+**Music.** Off by default. Every protein gets a random track from
+`assets/music` (never the same as the previous protein's), starting at a
+random point so the same intro does not keep coming round. Only the playing
+track is downloaded. It plays through the Web Audio API so the volume slider
+and ducking under the narrator also work on iPhone, and asks Safari to treat
+it as playback, so it is heard with the ringer switch on silent.
 
 **Random looks.** On by default. Every protein rolls a drawing style, a colour
 scheme, a finish (flat, chunky, slim, inked, moody or classic) and an entrance
@@ -143,7 +140,8 @@ assets/js/facts.js      metadata in, fun facts out
 assets/js/viewer.js     the py2Dmol viewer pool
 assets/js/feed.js       slides, scrolling, prefetching, the caption
 assets/js/narrator.js   reads the lead cards aloud (Web Speech API)
-assets/js/music.js      a generated soundtrack per protein (Web Audio API)
+assets/js/music.js      a random bundled track per protein (Web Audio API)
+assets/music/           the MP3s (Kevin MacLeod, CC BY 4.0 — see Credits)
 assets/js/looks.js      random looks, finishes, entrances, molart odds
 assets/js/painter.js    lazy loader for the molart painter
 assets/js/app.js        wiring: toolbar, keys, saved list, panel, boot
@@ -159,3 +157,9 @@ console.
 Structures and metadata from the [RCSB Protein Data Bank](https://www.rcsb.org/).
 Abstracts via RCSB from PubMed; protein function text from UniProt via RCSB.
 Rendering by py2Dmol; the rare paintings by molart (Martin Steinegger, MIT).
+
+Music: "Monkeys Spinning Monkeys", "Fluffing a Duck", "Sneaky Snitch",
+"Run Amok", "Spazzmatica Polka", "Investigations" — Kevin MacLeod
+(incompetech.com), licensed under Creative Commons: By Attribution 4.0
+(http://creativecommons.org/licenses/by/4.0/). Files are unmodified, renamed
+without spaces.

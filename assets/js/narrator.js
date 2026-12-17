@@ -18,10 +18,6 @@ const FALLBACK_SLACK_MS = 2500;
 // and locked-down devices behave this way) rather than that it spoke.
 const SILENT_END_MS = 250;
 
-// macOS ships novelty voices that sing, bleat or bubble. Fun once, but they
-// make the facts impossible to follow, so they are never rolled.
-const NOVELTY = /^(Bahh|Bells|Boing|Bubbles|Cellos|Good News|Bad News|Jester|Organ|Pipe Organ|Superstar|Wobble)\b/i;
-
 export class Narrator {
   constructor() {
     this.supported = typeof window !== 'undefined'
@@ -33,37 +29,7 @@ export class Narrator {
     this.token = 0;
     this.current = null;   // the live utterance, kept referenced so it is not collected
     this.timer = null;
-    this.voice = null;
     this.onSpeaking = () => {};   // (bool) — lets the music duck under the voice
-    if (this.supported) {
-      this._pickVoice();
-      speechSynthesis.addEventListener?.('voiceschanged', () => this._pickVoice());
-    }
-  }
-
-  _pickVoice() {
-    const voices = speechSynthesis.getVoices();
-    if (!voices.length) return;
-    // English voices only: the captions are English, and a French voice
-    // reading English is funny exactly once.
-    this.voices = voices.filter(v => /^en([-_]|$)/i.test(v.lang) && !NOVELTY.test(v.name));
-    const rank = v => (v.localService ? 2 : 0)
-      + (/^en[-_](US|GB)/i.test(v.lang) ? 1 : 0)
-      + (/(Samantha|Daniel|Karen|Google US English|Natural|Premium|Enhanced)/i.test(v.name) ? 2 : 0);
-    this.voice = [...this.voices].sort((a, b) => rank(b) - rank(a))[0] || null;
-  }
-
-  /**
-   * A random narrator for one structure: any English voice the device has,
-   * with pitch and speed nudged a little. Kept small enough to stay clear.
-   */
-  rollVoice() {
-    const list = this.voices?.length ? this.voices : [];
-    return {
-      voice: list.length ? list[Math.floor(Math.random() * list.length)] : null,
-      pitch: +(0.85 + Math.random() * 0.35).toFixed(2),
-      rate: +(0.95 + Math.random() * 0.15).toFixed(2),
-    };
   }
 
   setEnabled(on) {
@@ -90,12 +56,11 @@ export class Narrator {
   /**
    * Speak `text`, one sentence per utterance (Chrome cuts long utterances off
    * after about 15 seconds), then call `done(ok)`. A later `say` or `cancel`
-   * makes this one stale: its `done` is never called. `cast` is an optional
-   * { voice, pitch, rate } from rollVoice(). On failure `done(false, reason)`
+   * makes this one stale: its `done` is never called. On failure `done(false, reason)`
    * gets 'not-allowed' (no user gesture yet), 'silent' (no audio) or the
    * engine's own error code.
    */
-  say(text, done = () => {}, cast = null) {
+  say(text, done = () => {}) {
     if (!this.supported) return;
     const token = this._stop();
     const parts = text
@@ -112,10 +77,11 @@ export class Narrator {
       }
       const u = new SpeechSynthesisUtterance(parts[i]);
       u.volume = this.volume;
-      u.rate = cast?.rate || 1.02;
-      u.pitch = cast?.pitch || 1;
-      const voice = cast?.voice || this.voice;
-      if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'en-US';
+      // No voice is chosen: asking only for English lets the device use its
+      // own default English voice, at normal speed and pitch.
+      u.lang = 'en-US';
+      u.rate = 1;
+      u.pitch = 1;
       let finished = false;
       let started = false;
       const t0 = performance.now();

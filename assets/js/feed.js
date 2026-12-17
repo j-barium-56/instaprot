@@ -170,10 +170,11 @@ export class Feed {
     const tags = el('div', 'cap-tags');
     for (const tag of hashtags(meta)) tags.append(el('span', 'tag', tag));
 
-    // Every protein rolls its own soundtrack; shown like a reel's audio line.
-    const song = makeSong();
+    // Every protein gets a random track (never the previous protein's), shown
+    // like a reel's audio line, which also carries the credit its licence asks for.
+    const song = makeSong(this.slides[this.slides.length - 1]?.song);
     const audio = el('div', 'cap-audio');
-    const audioText = el('span', 'cap-audio-text', `♫ ${song.title} · ${song.label} · original audio`);
+    const audioText = el('span', 'cap-audio-text', song.caption);
     audio.append(audioText);
 
     caption.append(meta1, title, factBox, factLink, tags, audio);
@@ -453,8 +454,6 @@ export class Feed {
     clearInterval(slide.timer);
     this.narrating = slide;
     this._showFact(slide, index);
-    // Each structure gets its own narrator, rolled on first listen and kept.
-    if (!slide.cast) slide.cast = n.rollVoice();
     n.say(speakable(slide.facts[index].text), (ok, reason) => {
       if (this.active !== slide || this.narrating !== slide) return;
       if (ok) {
@@ -465,7 +464,7 @@ export class Feed {
       this.narrating = null;
       this._restartFactTimer(slide);
       this.onNarrationBlocked(reason);
-    }, slide.cast);
+    });
     return true;
   }
 

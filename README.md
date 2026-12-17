@@ -29,6 +29,13 @@ written as ES modules, which browsers refuse to load over `file://`.)
 Source → GitHub Actions**, and the next push goes live. There is nothing to
 build and no output directory.
 
+On the way out, `.github/stamp-version.py` adds the commit id to every script
+and stylesheet URL in the published `index.html` (an import map covers the
+modules). Pages lets browsers cache each file for 10 minutes on its own clock,
+so without it a browser could pair a fresh page with stale scripts right after
+a deploy. The committed `index.html` stays unversioned, and local development
+is unaffected.
+
 ## Controls
 
 | | |

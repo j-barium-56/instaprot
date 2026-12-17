@@ -1,4 +1,4 @@
-// Background music: openly licensed MP3s bundled in assets/music, a random one
+// Background music: openly licensed tracks bundled in assets/music, a random one
 // per protein. Only the track that is playing is downloaded, and only once
 // music is switched on.
 //
@@ -19,15 +19,31 @@ const DUCK = 0.3;     // music level while the narrator speaks
 // All by Kevin MacLeod (incompetech.com), licensed under Creative Commons:
 // By Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/). The
 // licence asks for this credit; the caption and the Saved sheet show it.
+// The files are re-encoded from the published MP3s to 128 kbps AAC, to keep
+// each swipe's download small on a phone.
 const ARTIST = 'Kevin MacLeod';
 // `seconds` is each file's length, so the start point can go in the URL.
 export const TRACKS = [
-  { file: 'monkeys-spinning-monkeys.mp3', title: 'Monkeys Spinning Monkeys', seconds: 125 },
-  { file: 'fluffing-a-duck.mp3', title: 'Fluffing a Duck', seconds: 67 },
-  { file: 'sneaky-snitch.mp3', title: 'Sneaky Snitch', seconds: 136 },
-  { file: 'run-amok.mp3', title: 'Run Amok', seconds: 107 },
-  { file: 'spazzmatica-polka.mp3', title: 'Spazzmatica Polka', seconds: 96 },
-  { file: 'investigations.mp3', title: 'Investigations', seconds: 93 },
+  { file: 'monkeys-spinning-monkeys.m4a', title: 'Monkeys Spinning Monkeys', seconds: 125 },
+  { file: 'fluffing-a-duck.m4a', title: 'Fluffing a Duck', seconds: 67 },
+  { file: 'sneaky-snitch.m4a', title: 'Sneaky Snitch', seconds: 136 },
+  { file: 'run-amok.m4a', title: 'Run Amok', seconds: 107 },
+  { file: 'spazzmatica-polka.m4a', title: 'Spazzmatica Polka', seconds: 96 },
+  { file: 'investigations.m4a', title: 'Investigations', seconds: 93 },
+  { file: 'scheming-weasel-faster.m4a', title: 'Scheming Weasel (faster version)', seconds: 89 },
+  { file: 'merry-go.m4a', title: 'Merry Go', seconds: 120 },
+  { file: 'quirky-dog.m4a', title: 'Quirky Dog', seconds: 148 },
+  { file: 'jaunty-gumption.m4a', title: 'Jaunty Gumption', seconds: 118 },
+  { file: 'le-grand-chase.m4a', title: 'Le Grand Chase', seconds: 100 },
+  { file: 'happy-happy-game-show.m4a', title: 'Happy Happy Game Show', seconds: 158 },
+  { file: 'winner-winner.m4a', title: 'Winner Winner!', seconds: 198 },
+  { file: 'farting-around.m4a', title: 'Farting Around', seconds: 54 },
+  { file: 'sneaky.m4a', title: 'Sneaky', seconds: 150 },
+  { file: 'hyperfun.m4a', title: 'Hyperfun', seconds: 233 },
+  { file: 'pixel-peeker-polka-faster.m4a', title: 'Pixel Peeker Polka - faster', seconds: 201 },
+  { file: 'local-forecast-elevator.m4a', title: 'Local Forecast - Elevator', seconds: 189 },
+  { file: 'theme-for-harold-var-3.m4a', title: 'Theme for Harold (var. 3)', seconds: 76 },
+  { file: 'silly-fun.m4a', title: 'Silly Fun', seconds: 74 },
 ];
 
 /**

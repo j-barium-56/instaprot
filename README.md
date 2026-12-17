@@ -141,7 +141,7 @@ assets/js/viewer.js     the py2Dmol viewer pool
 assets/js/feed.js       slides, scrolling, prefetching, the caption
 assets/js/narrator.js   reads the lead cards aloud (Web Speech API)
 assets/js/music.js      a random bundled track per protein (Web Audio API)
-assets/music/           the MP3s (Kevin MacLeod, CC BY 4.0 — see Credits)
+assets/music/           the tracks (Kevin MacLeod, CC BY 4.0 — see Credits)
 assets/js/looks.js      random looks, finishes, entrances, molart odds
 assets/js/painter.js    lazy loader for the molart painter
 assets/js/app.js        wiring: toolbar, keys, saved list, panel, boot
@@ -158,8 +158,12 @@ Structures and metadata from the [RCSB Protein Data Bank](https://www.rcsb.org/)
 Abstracts via RCSB from PubMed; protein function text from UniProt via RCSB.
 Rendering by py2Dmol; the rare paintings by molart (Martin Steinegger, MIT).
 
-Music: "Monkeys Spinning Monkeys", "Fluffing a Duck", "Sneaky Snitch",
-"Run Amok", "Spazzmatica Polka", "Investigations" — Kevin MacLeod
-(incompetech.com), licensed under Creative Commons: By Attribution 4.0
-(http://creativecommons.org/licenses/by/4.0/). Files are unmodified, renamed
-without spaces.
+Music: "Monkeys Spinning Monkeys", "Fluffing a Duck", "Sneaky Snitch", "Run
+Amok", "Spazzmatica Polka", "Investigations", "Scheming Weasel (faster
+version)", "Merry Go", "Quirky Dog", "Jaunty Gumption", "Le Grand Chase",
+"Happy Happy Game Show", "Winner Winner!", "Farting Around", "Sneaky",
+"Hyperfun", "Pixel Peeker Polka - faster", "Local Forecast - Elevator",
+"Theme for Harold (var. 3)", "Silly Fun" — Kevin MacLeod (incompetech.com),
+licensed under Creative Commons: By Attribution 4.0
+(http://creativecommons.org/licenses/by/4.0/). Changes: re-encoded from the
+published MP3s to 128 kbps AAC (.m4a) and renamed without spaces.
